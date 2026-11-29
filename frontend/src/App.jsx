@@ -14,6 +14,7 @@ export default function App() {
     const [error, setError] = useState("");
     const [jobStatus, setJobStatus] = useState("submitting");
     const [elapsedSeconds, setElapsedSeconds] = useState(0);
+    const [partialAnswer, setPartialAnswer] = useState(""); // Hold the growing answer until it becomes a completed message.
     const conversation = useRef(null);
     const requestStartedAt = useRef(0);
 
@@ -39,7 +40,7 @@ export default function App() {
     // Keep the newest message visible as the conversation grows.
     useEffect(() => {
         conversation.current.scrollTop = conversation.current.scrollHeight;
-    }, [messages, waiting, error]);
+    }, [messages, waiting, error, partialAnswer]);
 
     // Add the user's message, then wait for the API helper's answer.
     async function handleSubmit(event) {
@@ -55,13 +56,15 @@ export default function App() {
         setPrompt("");
         setError("");
         setWaiting(true);
+        setPartialAnswer("");
 
         try {
-            const answer = await sendPrompt(text, setJobStatus);
+            const answer = await sendPrompt(text, setJobStatus, setPartialAnswer);
 
             // Timestamp receipt and retain the full response time, including queue waiting.
             const elapsedSeconds = Math.floor((performance.now() - requestStartedAt.current) / 1000);
             setMessages(current => [...current, { role: "assistant", content: answer, timestamp: new Date().toISOString(), elapsedSeconds: elapsedSeconds }]);
+            setPartialAnswer("");
         } catch (error) {
             setError(error.message || "Could not get an answer. Please try again.");
             setPrompt(text);
@@ -101,6 +104,13 @@ export default function App() {
                         {message.role === "assistant" && <p className="response-time">Response time {formatDuration(message.elapsedSeconds)}</p>}
                     </article>
                 ))}
+                {/* Display the growing answer separately from completed messages. */}
+                {partialAnswer && (
+                    <article className="message assistant">
+                        <p className="speaker">SKAID · partial answer</p>
+                        <p className="content">{partialAnswer}</p>
+                    </article>
+                )}
                 {/* Keep the visual timer quiet for screen readers as it changes each second. */}
                 {waiting && <p className="waiting" role="status">{statusLabels[jobStatus] || "Waiting for an answer…"} <span aria-hidden="true">· {formatDuration(elapsedSeconds)} elapsed</span></p>}
             </section>

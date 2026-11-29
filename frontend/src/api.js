@@ -1,5 +1,5 @@
 // Submit a prompt and report job status while polling for its answer.
-export async function sendPrompt(prompt, onStatus) {
+export async function sendPrompt(prompt, onStatus, onPartial) {
     const submitted = await fetch("/api/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -28,6 +28,11 @@ export async function sendPrompt(prompt, onStatus) {
         const result = await response.json();
         const status = result.status.toLowerCase();
         onStatus(status);
+
+        // Give React the complete answer received so far.
+        if (typeof result.answer === "string") {
+            onPartial(result.answer);
+        }
 
         // Return text rather than the entire result object to the chat.
         if (status === "finished") {

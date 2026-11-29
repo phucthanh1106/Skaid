@@ -20,14 +20,22 @@ def get_answer(job_id, user_id):
     if job.meta.get("user_id") != user_id:
         raise PermissionError("This job belongs to another user.")
 
+    # Read status before answer keys to handle concurrent completion (race condition)
+    # This is to handle the case when the status is started but the job finishes right after that
+    job_status = job.get_status(refresh=True)
+
     # Return a cached answer only after verifying ownership.
     answer = redis_server.get(f"response:{job_id}")
     if answer is not None:
-        return {"status": "Finished", "answer": answer.decode("utf-8")}
+        return {"status": "finished", "answer": answer.decode("utf-8")}
 
     # Preserve the existing handling of pending and failed jobs.
-    job_status = job.get_status(refresh=True)
-    if job_status in ("failed", "stopped", "canceled"):
+    if job_status in ("failed", "stopped", "canceled"): 
         raise RuntimeError("Job ended without an answer. Check the worker logs.")
+
+    # Partial text can exist while the job remains started.
+    partial = redis_server.get(f"partial:{job_id}")
+    if partial is not None:
+        return {"status": job_status, "answer": partial.decode("utf-8")}
 
     return {"status": job_status, "answer": None}

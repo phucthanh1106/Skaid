@@ -12,7 +12,7 @@ def process_prompt(prompt):
     payload = {
         "model": "qwen2.5:1.5b",
         "prompt": prompt,
-        "stream": False,
+        "stream": True,
         "options": {
             "temperature": 0.1,
             "num_predict": 200,
@@ -23,15 +23,39 @@ def process_prompt(prompt):
     # Convert the Python dictionary into JSON bytes for HTTP.
     request = Request("http://localhost:11434/api/generate", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
 
-    # Allow more time for processing the retrieved slide context.
-    with urlopen(request, timeout=300) as response:
-        data = json.loads(response.read().decode("utf-8"))
-
-    # Extract and display the generated answer.
-    answer = data["response"]
-
-    # Get the RQ job currently executing.
+    # Get the current job and initialize its partial answer.
     job = get_current_job()
+    r = job.connection
+    partial_key = f"partial:{job.id}"
+    r.set(partial_key, "", ex=3600)
+
+    # Accumulate the answer while retaining the final timing information.
+    answer = ""
+    data = None
+
+    with urlopen(request, timeout=300) as ollama_stream:
+        # Ollama sends one JSON object per line.
+        for line in ollama_stream:
+            chunk = json.loads(line.decode("utf-8"))
+
+            # Treat an error inside the stream as a failed job.
+            if "error" in chunk:
+                raise RuntimeError(chunk["error"])
+
+            # Save the complete text received so far.
+            text = chunk.get("response", "")
+            if text:
+                answer += text
+                r.set(partial_key, answer, ex=3600)
+
+            # The final chunk contains completion and timing information.
+            if chunk.get("done"):
+                data = chunk
+                break
+
+    # Do not report success if the connection ended prematurely.
+    if data is None:
+        raise RuntimeError("Ollama stream ended before completion.")
 
     #--------------START BENCHMARK--------------
     # Convert Ollama's timing measurements into seconds.
@@ -56,8 +80,8 @@ def process_prompt(prompt):
         print(f"Cached prompt tokens: {data['prompt_eval_cached_count']}", flush=True)
     #--------------END BENCHMARK--------------
 
-    # Store the generated answer where the producer is polling.
-    r = job.connection
+    # Publish the completed answer before removing its partial version.
     r.set(f"response:{job.id}", answer, ex=3600)
+    r.delete(partial_key)
 
     return answer
