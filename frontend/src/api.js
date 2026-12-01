@@ -1,5 +1,5 @@
 // Submit a prompt and report job status while polling for its answer.
-export async function sendPrompt(prompt, onStatus, onPartial) {
+export async function sendPrompt(prompt, conversationId, onStatus, onPartial) {
     const submitted = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -74,4 +74,19 @@ export async function createConversation(title) {
         throw new Error(error.detail || "Could not create a conversation.");
     }
     return response.json();
+}
+
+// Load all saved messages belonging to a conversation.
+export async function getMessages(conversationId) {
+    const response = await fetch(`/api/conversations/${conversationId}/messages`);
+
+    // Report the backend's error if the request fails.
+    if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.detail || "Could not load messages.");
+    }
+
+    // Map saved database fields to the names used by the chat UI.
+    const messages = await response.json();
+    return messages.map(message => ({ ...message, timestamp: message.created_at, elapsedSeconds: message.response_time_seconds }));
 }

@@ -4,18 +4,19 @@ import json
 from urllib.request import Request, urlopen
 import os
 import mysql.connector
+from datetime import datetime, timezone
 
 MODEL = os.getenv("MODEL")
 
 # Save one completed assistant message in its conversation.
-def save_answer(conversation_id, job_id, answer):
+def save_answer(conversation_id, job_id, answer, response_time_seconds):
     # Open the database connection only when the answer is ready.
-    connection = mysql.connector.connect(host=os.environ["MYSQL_HOST"], port=int(os.getenv("MYSQL_PORT", "3306")), user=os.environ["MYSQL_USER"], password=os.environ["MYSQL_PASSWORD"], database=os.environ["MYSQL_DATABASE"], charset="utf8mb4")
+    connection = mysql.connector.connect(host=os.environ["MYSQL_HOST"], port=int(os.getenv("MYSQL_PORT", "3306")), user=os.environ["MYSQL_USER"], password=os.environ["MYSQL_PASSWORD"], database=os.environ["MYSQL_DATABASE"], charset="utf8mb4", time_zone="+00:00")
     cursor = connection.cursor()
 
     try:
         # Link the answer to both its conversation and its processing job.
-        cursor.execute("INSERT INTO messages (conversation_id, role, content, job_id) VALUES (%s, %s, %s, %s)", (conversation_id, "assistant", answer, job_id))
+        cursor.execute("INSERT INTO messages (conversation_id, role, content, job_id, response_time_seconds) VALUES (%s, %s, %s, %s, %s)", (conversation_id, "assistant", answer, job_id, response_time_seconds))
         connection.commit()
     except Exception:
         # Do not leave an incomplete database transaction.
@@ -106,8 +107,11 @@ def process_prompt(prompt):
         print(f"Cached prompt tokens: {data['prompt_eval_cached_count']}", flush=True)
     #--------------END BENCHMARK--------------
 
+    # Include queue waiting and generation time in the saved response duration.
+    response_time_seconds = (datetime.now(timezone.utc) - job.enqueued_at).total_seconds()
+
     # Persist the answer before telling the frontend it is complete.
-    save_answer(conversation_id, job.id, answer)
+    save_answer(conversation_id, job.id, answer, response_time_seconds)
 
     # Publish the final answer and remove the temporary partial text.
     r.set(f"response:{job.id}", answer, ex=3600)

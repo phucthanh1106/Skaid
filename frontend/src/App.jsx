@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { sendPrompt, getConversations, createConversation } from "./api.js";
+import { sendPrompt, getConversations, createConversation, getMessages } from "./api.js";
 
 // Format elapsed seconds as minutes and seconds.
 function formatDuration(seconds) {
-    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    const wholeSeconds = Math.floor(seconds);
+    return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, "0")}`;
 }
 
 // Display the conversation and send one prompt at a time.
@@ -15,14 +16,14 @@ export default function App() {
     const [jobStatus, setJobStatus] = useState("submitting");
     const [elapsedSeconds, setElapsedSeconds] = useState(0);
     const [partialAnswer, setPartialAnswer] = useState(""); // Hold the growing answer until it becomes a completed message.
-    // Store sidebar data and keep this tab's messages separate by conversation.
+    // Store the sidebar list and selected conversation.
     const [conversations, setConversations] = useState([]);
     const [selectedConversationId, setSelectedConversationId] = useState(null);
     const [newTitle, setNewTitle] = useState("");
+    const [namingConversation, setNamingConversation] = useState(false);
     const [loadingConversations, setLoadingConversations] = useState(true);
     const [creatingConversation, setCreatingConversation] = useState(false);
     const [conversationError, setConversationError] = useState("");
-    const sessionMessages = useRef({});
     const selectedConversation = conversations.find(item => item.id === selectedConversationId);
     const conversation = useRef(null);
     const requestStartedAt = useRef(0);
@@ -42,7 +43,7 @@ export default function App() {
         loadConversations();
     }, []);
 
-    // Retrieve only conversation metadata; saved message history is a later step.
+    // Load sidebar titles and restore the newest conversation's history.
     async function loadConversations() {
         setLoadingConversations(true);
         setConversationError("");
@@ -50,7 +51,9 @@ export default function App() {
             const items = await getConversations();
             setConversations(items);
             if (items.length > 0) {
-                setSelectedConversationId(current => current ?? items[0].id);
+                const savedMessages = await getMessages(items[0].id);
+                setSelectedConversationId(items[0].id);
+                setMessages(savedMessages);
             }
         } catch (error) {
             setConversationError(error.message);
@@ -59,31 +62,76 @@ export default function App() {
         }
     }
 
-    // Preserve this tab's messages before opening another conversation.
-    function selectConversation(item) {
-        if (waiting || item.id === selectedConversationId) return;
-        if (selectedConversationId !== null) {
-            sessionMessages.current[selectedConversationId] = messages;
+    // Load saved messages when the user selects a conversation.
+    async function selectConversation(item) {
+        if (waiting || loadingConversations || item.id === selectedConversationId) return;
+
+        // Disable conversation switching while the request is running.
+        setLoadingConversations(true);
+        setConversationError("");
+
+        try {
+            // Fetch history before switching to the selected conversation.
+            const savedMessages = await getMessages(item.id);
+            setSelectedConversationId(item.id);
+            setMessages(savedMessages);
+
+            // Clear the previous conversation's temporary UI state.
+            setPrompt("");
+            setPartialAnswer("");
+            setError("");
+            setElapsedSeconds(0);
+            setNamingConversation(false);
+            setNewTitle("");
+        } catch (error) {
+            // Keep the current conversation open if loading fails.
+            setConversationError(error.message);
+        } finally {
+            setLoadingConversations(false);
         }
-        setSelectedConversationId(item.id);
-        setMessages(sessionMessages.current[item.id] || []);
+    }
+
+    // Open an empty draft without saving a conversation yet.
+    function startConversation() {
+        if (waiting || loadingConversations || creatingConversation) return;
+        setSelectedConversationId(null);
+        setMessages([]);
         setPrompt("");
-        setPartialAnswer("");
+        setNewTitle("");
+        setNamingConversation(true);
+        setConversationError("");
         setError("");
+        setPartialAnswer("");
         setElapsedSeconds(0);
     }
 
-    // Save a new conversation through the existing API and select it.
+    // Allow repeated Unnamed chats, but reject other duplicate titles.
+    async function createSelectedConversation() {
+        const title = newTitle.trim() || "Unnamed";
+        const name = title.toLowerCase();
+        if (name !== "unnamed" && conversations.some(item => item.title.trim().toLowerCase() === name)) {
+            throw new Error("A conversation with this title already exists.");
+        }
+
+        // Save the title and keep the returned ID for message submission.
+        const item = await createConversation(name === "unnamed" ? "Unnamed" : title);
+        setConversations(current => [item, ...current]);
+        setSelectedConversationId(item.id);
+        setMessages([]);
+        setNewTitle("");
+        setNamingConversation(false);
+        return item;
+    }
+
+    // Save the title when the user submits the naming bar.
     async function handleCreateConversation(event) {
         event.preventDefault();
         if (waiting || loadingConversations || creatingConversation) return;
         setCreatingConversation(true);
         setConversationError("");
         try {
-            const item = await createConversation(newTitle.trim() || "New conversation");
-            setConversations(current => [item, ...current]);
-            selectConversation(item);
-            setNewTitle("");
+            await createSelectedConversation();
+            setPrompt("");
         } catch (error) {
             setConversationError(error.message);
         } finally {
@@ -109,25 +157,40 @@ export default function App() {
     async function handleSubmit(event) {
         event.preventDefault();
         const text = prompt.trim();
-        if (!text || waiting || selectedConversationId === null) return;
+        if (!text || waiting || loadingConversations || creatingConversation) return;
 
         // Timestamp submission and start the total waiting-time clock.
         requestStartedAt.current = performance.now();
         setJobStatus("submitting");
         setElapsedSeconds(0);
-        setMessages(current => [...current, { role: "user", content: text, timestamp: new Date().toISOString() }]);
-        setPrompt("");
         setError("");
         setWaiting(true);
         setPartialAnswer("");
 
         try {
-            const answer = await sendPrompt(text, selectedConversationId, setJobStatus, setPartialAnswer);
+            // Create an Unnamed chat (or use the draft title) before sending.
+            let conversationId = selectedConversationId;
+            if (conversationId === null) {
+                const item = await createSelectedConversation();
+                conversationId = item.id;
+            }
+
+            // Add the message only after its conversation exists.
+            setMessages(current => [...current, { role: "user", content: text, timestamp: new Date().toISOString() }]);
+            setPrompt("");
+            const answer = await sendPrompt(text, conversationId, setJobStatus, setPartialAnswer);
 
             // Timestamp receipt and retain the full response time, including queue waiting.
             const elapsedSeconds = Math.floor((performance.now() - requestStartedAt.current) / 1000);
             setMessages(current => [...current, { role: "assistant", content: answer, timestamp: new Date().toISOString(), elapsedSeconds: elapsedSeconds }]);
             setPartialAnswer("");
+
+            // Replace temporary UI timestamps with the saved times and duration.
+            try {
+                setMessages(await getMessages(conversationId));
+            } catch (error) {
+                setError("Answer received, but saved history could not be loaded. " + error.message);
+            }
         } catch (error) {
             setError(error.message || "Could not get an answer. Please try again.");
             setPrompt(text);
@@ -146,19 +209,25 @@ export default function App() {
 
     return (
         <div className="workspace">
-            {/* Titles are saved by the API; messages remain local to this tab for now. */}
+            {/* Load conversations and their saved messages through the API. */}
             <aside className="sidebar" aria-label="Conversations">
                 <div className="sidebar-heading">
                     <p className="eyebrow">YOUR WORKSPACE</p>
                     <h2>Conversations</h2>
                 </div>
 
-                {/* An optional title makes new conversations easy to recognize. */}
-                <form className="new-conversation" onSubmit={handleCreateConversation}>
-                    <label className="sr-only" htmlFor="conversation-title">New conversation title</label>
-                    <input id="conversation-title" type="text" placeholder="Conversation title (optional)" value={newTitle} onChange={event => setNewTitle(event.target.value)} maxLength={255} disabled={waiting || loadingConversations || creatingConversation} />
-                    <button type="submit" disabled={waiting || loadingConversations || creatingConversation}>{creatingConversation ? "Creating…" : "+ New conversation"}</button>
-                </form>
+                {/* Replace the new-chat button with a title bar when clicked. */}
+                <div className="new-conversation">
+                    {namingConversation ? (
+                        <form className="conversation-title-form" onSubmit={handleCreateConversation}>
+                            <label className="sr-only" htmlFor="conversation-title">New conversation title</label>
+                            <input id="conversation-title" type="text" placeholder="Title (optional)" value={newTitle} onChange={event => setNewTitle(event.target.value)} maxLength={255} disabled={waiting || loadingConversations || creatingConversation} autoFocus />
+                            <button type="submit" disabled={waiting || loadingConversations || creatingConversation}>{creatingConversation ? "Creating…" : "Create"}</button>
+                        </form>
+                    ) : (
+                        <button type="button" onClick={startConversation} disabled={waiting || loadingConversations || creatingConversation}>+ New conversation</button>
+                    )}
+                </div>
 
                 {/* Keep loading, failure, and an empty list distinct. */}
                 {loadingConversations && <p className="sidebar-note" role="status">Loading conversations…</p>}
@@ -168,7 +237,7 @@ export default function App() {
                         <button type="button" onClick={loadConversations} disabled={waiting || loadingConversations || creatingConversation}>Try again</button>
                     </div>
                 )}
-                {!loadingConversations && !conversationError && conversations.length === 0 && <p className="sidebar-note">Create your first conversation to begin.</p>}
+                {!loadingConversations && !conversationError && conversations.length === 0 && <p className="sidebar-note">Send a message to start your first conversation.</p>}
 
                 {/* Switching is paused during generation to keep responses in the right chat. */}
                 <ul className="conversation-list">
@@ -182,7 +251,7 @@ export default function App() {
                     ))}
                 </ul>
 
-                <p className="sidebar-footnote">Conversation titles are saved. Messages stay in this tab for now.</p>
+                <p className="sidebar-footnote">Conversations and completed messages are saved.</p>
             </aside>
 
         <main className="chat">
@@ -191,12 +260,12 @@ export default function App() {
                 <img className="wordmark" src="/skidmore-logo.svg" alt="Skidmore College" />
             </header>
 
-            <p className="active-conversation">{selectedConversation?.title || "Choose a conversation"}</p>
+            <p className="active-conversation">{selectedConversation?.title || newTitle.trim() || "Unnamed"}</p>
 
             {/* Render model output as plain text, including line breaks. */}
             <section className="conversation" ref={conversation} role="log" aria-label="Conversation" aria-live="polite">
                 {messages.length === 0 && (
-                    <div className="empty"><img className="mark" src="/skidmore-seal.png" alt="Skidmore College seal" /><h2>Start a conversation.</h2><p>{selectedConversationId === null ? "Create or select a conversation to begin." : "Ask a question or explore an idea."}</p></div>
+                    <div className="empty"><img className="mark" src="/skidmore-seal.png" alt="Skidmore College seal" /><h2>Start a conversation.</h2><p>{selectedConversationId === null ? "Just send a message. A title is optional." : "Ask a question or explore an idea."}</p></div>
                 )}
                 {messages.map((message, index) => (
                     <article className={`message ${message.role}`} key={index}>
@@ -206,7 +275,7 @@ export default function App() {
                             <time className="timestamp" dateTime={message.timestamp} title={new Date(message.timestamp).toLocaleString()}>{new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>
                         </div>
                         <p className="content">{message.content}</p>
-                        {message.role === "assistant" && <p className="response-time">Response time {formatDuration(message.elapsedSeconds)}</p>}
+                        {message.role === "assistant" && message.elapsedSeconds != null && <p className="response-time">Response time {formatDuration(message.elapsedSeconds)}</p>}
                     </article>
                 ))}
                 {/* Display the growing answer separately from completed messages. */}
@@ -226,8 +295,8 @@ export default function App() {
             {/* Submit prompts using the button or Enter. */}
             <form className="composer" onSubmit={handleSubmit}>
                 <label className="sr-only" htmlFor="prompt">Your message</label>
-                <textarea id="prompt" rows="2" placeholder="Message Skaid…" value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={handleKeyDown} disabled={waiting || selectedConversationId === null || creatingConversation || loadingConversations} />
-                <button type="submit" disabled={waiting || !prompt.trim() || selectedConversationId === null || creatingConversation || loadingConversations}>{waiting ? "Waiting…" : "Send ↗"}</button>
+                <textarea id="prompt" rows="2" placeholder="Message Skaid…" value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={handleKeyDown} disabled={waiting || creatingConversation || loadingConversations} />
+                <button type="submit" disabled={waiting || !prompt.trim() || creatingConversation || loadingConversations}>{waiting ? "Waiting…" : "Send ↗"}</button>
             </form>
             <p className="footnote">Enter to send · Shift+Enter for a new line · Model answers can be incorrect</p>
         </main>

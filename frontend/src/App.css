@@ -131,8 +131,13 @@ button:focus-visible { outline: 3px solid #8fa877; outline-offset: 3px; }
     .workspace { height: auto; min-height: 100dvh; flex-direction: column; }
     .sidebar { flex: none; padding: 18px 14px; border-right: none; border-bottom: 1px solid #dde2d8; }
     .sidebar-heading h2 { margin-bottom: 12px; font-size: 18px; }
-    .new-conversation { grid-template-columns: minmax(0, 1fr) auto; margin-bottom: 12px; }
+    .new-conversation { grid-template-columns: minmax(0, 1fr); margin-bottom: 12px; }
     .conversation-list { flex: none; max-height: 144px; }
     .sidebar-footnote { margin-top: 8px; }
     .workspace .chat { height: 80dvh; flex: none; }
 }
+
+/* Fit the optional title field and its create button inside the sidebar. */
+.conversation-title-form { display: flex; gap: 8px; min-width: 0; }
+.conversation-title-form input { flex: 1; width: 0; }
+.conversation-title-form button { width: auto; padding: 10px 12px; }

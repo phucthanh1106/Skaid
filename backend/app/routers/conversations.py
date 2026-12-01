@@ -1,3 +1,4 @@
+from datetime import timezone
 from fastapi import APIRouter, Depends, HTTPException
 from app.services.auth import get_current_user_id
 from app.services.database import get_database
@@ -48,6 +49,34 @@ def list_conversations(user_id: str = Depends(get_current_user_id), database=Dep
         cursor.close()
 
     return conversations
+
+
+# Return saved messages only if the current user owns the conversation.
+@conversation_router.get("/{conversation_id}/messages")
+def get_messages(conversation_id: int, user_id: str = Depends(get_current_user_id), database=Depends(get_database)):
+    cursor = database.cursor(dictionary=True)
+
+    try:
+        # Verify ownership before reading any messages.
+        cursor.execute("SELECT id FROM conversations WHERE id = %s AND user_id = %s", (conversation_id, user_id))
+        conversation = cursor.fetchone()
+
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+
+        # Read timestamps in UTC and include the saved response duration.
+        cursor.execute("SET time_zone = '+00:00'")
+        cursor.execute("SELECT id, role, content, created_at, response_time_seconds FROM messages WHERE conversation_id = %s ORDER BY id ASC", (conversation_id,))
+        messages = cursor.fetchall()
+
+        # Include the timezone so browsers display the correct local time.
+        for message in messages:
+            message["created_at"] = message["created_at"].replace(tzinfo=timezone.utc).isoformat()
+        return messages
+    finally:
+        # Release the cursor; get_database handles closing the connection.
+        cursor.close()
+
 
 # Save a user message and queue an answer for this conversation.
 @conversation_router.post("/{conversation_id}/messages", status_code=202)
