@@ -3,8 +3,28 @@ from rq import get_current_job
 import json
 from urllib.request import Request, urlopen
 import os
+import mysql.connector
 
 MODEL = os.getenv("MODEL")
+
+# Save one completed assistant message in its conversation.
+def save_answer(conversation_id, job_id, answer):
+    # Open the database connection only when the answer is ready.
+    connection = mysql.connector.connect(host=os.environ["MYSQL_HOST"], port=int(os.getenv("MYSQL_PORT", "3306")), user=os.environ["MYSQL_USER"], password=os.environ["MYSQL_PASSWORD"], database=os.environ["MYSQL_DATABASE"], charset="utf8mb4")
+    cursor = connection.cursor()
+
+    try:
+        # Link the answer to both its conversation and its processing job.
+        cursor.execute("INSERT INTO messages (conversation_id, role, content, job_id) VALUES (%s, %s, %s, %s)", (conversation_id, "assistant", answer, job_id))
+        connection.commit()
+    except Exception:
+        # Do not leave an incomplete database transaction.
+        connection.rollback()
+        raise
+    finally:
+        # Release database resources after this operation.
+        cursor.close()
+        connection.close()
 
 # Process a prompt; later this function will call the LLM.
 def process_prompt(prompt):
@@ -23,8 +43,14 @@ def process_prompt(prompt):
     # Convert the Python dictionary into JSON bytes for HTTP.
     request = Request("http://localhost:11434/api/generate", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
 
-    # Get the current job and initialize its partial answer.
+    # Get the current job and current conversation
     job = get_current_job()
+
+    conversation_id = job.meta.get("conversation_id")
+    if conversation_id is None:
+        raise RuntimeError("This job has no conversation_id.")
+
+    # Intialize the partial answer (streaming)
     r = job.connection
     partial_key = f"partial:{job.id}"
     r.set(partial_key, "", ex=3600)
@@ -80,7 +106,10 @@ def process_prompt(prompt):
         print(f"Cached prompt tokens: {data['prompt_eval_cached_count']}", flush=True)
     #--------------END BENCHMARK--------------
 
-    # Publish the completed answer before removing its partial version.
+    # Persist the answer before telling the frontend it is complete.
+    save_answer(conversation_id, job.id, answer)
+
+    # Publish the final answer and remove the temporary partial text.
     r.set(f"response:{job.id}", answer, ex=3600)
     r.delete(partial_key)
 

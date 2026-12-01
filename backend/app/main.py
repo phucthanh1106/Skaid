@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers.messages import message_router
 from app.routers.users import user_router
+from app.routers.conversations import conversation_router
 
 # Define cors origins
 origins = [
@@ -20,3 +21,4 @@ app.add_middleware(
 
 app.include_router(message_router)
 app.include_router(user_router)
+app.include_router(conversation_router)

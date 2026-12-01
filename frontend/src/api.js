@@ -1,6 +1,6 @@
 // Submit a prompt and report job status while polling for its answer.
 export async function sendPrompt(prompt, onStatus, onPartial) {
-    const submitted = await fetch("/api/messages", {
+    const submitted = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: prompt })
@@ -50,4 +50,28 @@ export async function sendPrompt(prompt, onStatus, onPartial) {
 
     // Stop waiting without canceling the worker's job.
     throw new Error(`Timed out waiting for job ${jobId}.`);
+}
+
+// Load the authenticated user's saved conversations.
+export async function getConversations() {
+    const response = await fetch("/api/conversations");
+    if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.detail || "Could not load conversations.");
+    }
+    return response.json();
+}
+
+// Create a conversation; the backend determines its owner.
+export async function createConversation(title) {
+    const response = await fetch("/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title })
+    });
+    if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.detail || "Could not create a conversation.");
+    }
+    return response.json();
 }

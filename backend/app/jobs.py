@@ -5,12 +5,13 @@ from app.rag.generate import build_rag_prompt
 
 
 # Retrieve evidence, build the prompt, and queue generation.
-def submit_prompt(prompt, user_id):
+def submit_prompt(prompt, user_id, conversation_id):
     results = retrieve_pages(prompt)
     rag_prompt = build_rag_prompt(prompt, results)
 
-    # Preserve ownership and allow a longer runtime for the Pi.
-    return toLLM.enqueue("tasks.process_prompt", rag_prompt, meta={"user_id": user_id}, job_timeout=360)
+    # Preserve ownership and store metadata
+    metadata = {"user_id": user_id, "conversation_id": conversation_id}
+    return toLLM.enqueue("tasks.process_prompt", rag_prompt, meta=metadata, job_timeout=360)
 
 
 # Check ownership before reading either the answer or the job status.
