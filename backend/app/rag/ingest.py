@@ -4,6 +4,7 @@ from pathlib import Path
 
 import requests
 from app.services.database import get_database
+from app.rag.extract_pdf import extract_pdf
 
 # Configure the PDF folder, embedding model, and Qdrant connection.
 PATH_TO_FOLDER = Path("/home/thanhtran/Skaid/Presentations")
@@ -13,39 +14,6 @@ QDRANT_URL = os.environ["QDRANT_URL"].rstrip("/")
 QDRANT_API_KEY = os.environ["QDRANT_API_KEY"]
 COLLECTION = "qwen3_embedding_06b_pages"
 
-
-# Extract slide text while preserving the original PDF page numbers.
-def extract_pdf(pdf_path):
-    result = subprocess.run(["pdftotext", "-enc", "UTF-8", str(pdf_path), "-"], capture_output=True, text=True, encoding="utf-8", check=True)
-    pages = []
-
-    # Split into pages before cleaning their content.
-    for page_number, page_text in enumerate(result.stdout.split("\f"), start=1):
-        lines = []
-
-        # Remove the copyright footer and everything below it.
-        for line in page_text.splitlines():
-            if line.strip() == "(c) 2026 David S. Read":
-                break
-            lines.append(line)
-
-        # Skip empty pages.
-        text = "\n".join(lines).strip()
-        if not text:
-            continue
-
-        # Use the first line as the title and skip title-only pages.
-        title = text.splitlines()[0].strip()
-        if text == title:
-            continue
-
-        pages.append({
-            "page": page_number,
-            "title": title[:500],
-            "text": text
-        })
-
-    return pages
 
 
 # Save a new PDF or reuse its existing MySQL pages and IDs.
