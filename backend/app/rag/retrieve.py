@@ -41,6 +41,9 @@ def fuse_rankings(vector_ids, keyword_ids, limit=3):
     for ranking in (vector_ids, keyword_ids):
         for rank, page_id in enumerate(ranking, start=1):
             scores[page_id] = scores.get(page_id, 0) + 1 / (60 + rank)
+    
+    # Return the highest-scoring page IDs.
+    return sorted(scores, key=scores.get, reverse=True)[:limit]
 
 
 # Embed a question and retrieve the three closest slides.
