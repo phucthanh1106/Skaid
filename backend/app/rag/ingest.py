@@ -1,8 +1,10 @@
 import os
 import subprocess
 from pathlib import Path
-
+import re
+from collections import Counter
 import requests
+
 from app.services.database import get_database
 from app.rag.extract_pdf import extract_pdf
 
@@ -15,8 +17,7 @@ QDRANT_API_KEY = os.environ["QDRANT_API_KEY"]
 COLLECTION = "qwen3_embedding_06b_pages"
 
 
-
-# Save a new PDF or reuse its existing MySQL pages and IDs.
+# Save a new PDF or reuse its existing MySQL pages and IDs as well as Update inverted_index for hybrid search
 def save_document(pdf_path, pages):
     database = get_database()
     connection = next(database)
@@ -42,8 +43,23 @@ def save_document(pdf_path, pages):
 
             # Save its pages and remember their generated IDs.
             for page in pages:
-                cursor.execute("INSERT INTO pages (document_id, page_number, title, text) VALUES (%s, %s, %s, %s)", (document_id, page["page"], page["title"], page["text"]))
+                # Count tokens the same way as the BM25 backfill.
+                content = f"{page['title'] or ''}\n{page['text']}"
+                counts = Counter(re.findall(r"\w+", content.lower())) # counts holds each distinct token and how many times it appears in one page’s title and text.
+
+                # Save the page length and get the new page ID.
+                cursor.execute("INSERT INTO pages (document_id, page_number, title, text, token_count) VALUES (%s, %s, %s, %s, %s)", (document_id, page["page"], page["title"], page["text"], sum(counts.values())))
                 page["page_id"] = cursor.lastrowid
+
+                # Store one term frequency row per distinct word.
+                rows = []
+                for term, frequency in counts.items():
+                    if len(term) > 255:
+                        raise ValueError(f"PDF page {page['page']} has a term longer than 255 characters")
+                    rows.append((term, page["page_id"], frequency))
+
+                if rows:
+                    cursor.executemany("INSERT INTO inverted_index (term, page_id, term_frequency) VALUES (%s, %s, %s)", rows)
 
             # Commit the new document and all its pages together.
             connection.commit()

@@ -14,10 +14,14 @@ def bm25_search(query, chunks, limit=10):
     # Calculate each page's length and the average length across all pages.
     lengths = {page_id: sum(counts.values()) for page_id, counts in term_counts.items()}
     total_words = sum(lengths.values())
+    return rank_bm25(query_words, term_counts, lengths, len(chunks), total_words, limit)
+
+
+# Rank pages using term counts and statistics from the indexed corpus.
+def rank_bm25(query_words, term_counts, lengths, total_chunks, total_words, limit=10):
     if not total_words:
         return []
 
-    total_chunks = len(chunks)
     average_length = total_words / total_chunks
 
     # Calculate IDF once for each query term.
