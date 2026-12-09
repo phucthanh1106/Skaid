@@ -21,3 +21,13 @@ REDIS_HOST = os.getenv("REDIS_HOST", "192.168.0.12")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 PASSWORD = os.getenv("PASSWORD")
 QUEUE_NAME = os.getenv("QUEUE_NAME", "toLLM")
+
+# Read the SMTP relay settings from backend/.env.
+SMTP_HOST = os.getenv("SMTP_HOST")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "25"))
+SMTP_FROM = os.getenv("SMTP_FROM")
+SMTP_STARTTLS = os.getenv("SMTP_STARTTLS", "false").lower() == "true"
+
+# QDRANT
+QDRANT_API_KEY=os.environ["QDRANT_API_KEY"]
+QDRANT_URL=os.environ("QDRANT_URL", "skaid")
