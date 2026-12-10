@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { sendPrompt, getConversations, createConversation, getMessages } from "./api.js";
+import { sendPrompt, getConversations, createConversation, getMessages } from "./api/api.js";
 
 // Format elapsed seconds as minutes and seconds.
 function formatDuration(seconds) {

@@ -30,4 +30,7 @@ SMTP_STARTTLS = os.getenv("SMTP_STARTTLS", "false").lower() == "true"
 
 # QDRANT
 QDRANT_API_KEY=os.environ["QDRANT_API_KEY"]
-QDRANT_URL=os.environ("QDRANT_URL", "skaid")
+QDRANT_URL=os.getenv("QDRANT_URL", "http://127.0.0.1:6333")
+
+# Ollama
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://192.168.0.13:11434")

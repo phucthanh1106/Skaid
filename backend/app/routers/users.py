@@ -8,8 +8,8 @@ import mysql.connector
 from app import config
 
 from app.services.database import get_database
-
-# Reuse the existing JWT cookie verification.
+from app.services.email import generate_otp, send_otp
+from app.services.otp import otp_status, save_otp, verify_otp
 from app.services.auth import get_current_user_id
 
 # Group user endpoints and set the login lifetime to one hour.
@@ -21,10 +21,55 @@ class Credentials(BaseModel):
     email: EmailStr = Field(max_length=254)
     password: str = Field(min_length=1, max_length=72)
 
+# Accept the email address for a code request.
+class SignupCodeRequest(BaseModel):
+    email: EmailStr = Field(max_length=254)
+
+
+# Require a six-digit code when creating the account.
+class SignupCredentials(Credentials):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+# Send a signup code when the previous code has expired.
+@user_router.post("/signup/code")
+def request_signup_code(payload: SignupCodeRequest, database=Depends(get_database)):
+    # Only send signup codes to Skidmore email addresses.
+    email = str(payload.email).lower()
+    if email.rsplit("@", 1)[1] != "skidmore.edu":
+        raise HTTPException(status_code=400, detail="Please use your @skidmore.edu email to sign up.")
+
+    # Check whether the email already belongs to an account.
+    cursor = database.cursor()
+    try:
+        cursor.execute("SELECT 1 FROM users WHERE email = %s LIMIT 1", (email,))
+        email_exists = cursor.fetchone() is not None
+    finally:
+        cursor.close()
+
+    # Stop before creating or sending an OTP for an existing account.
+    if email_exists:
+        raise HTTPException(status_code=409, detail="Email is already registered. Please log in.")
+
+    # Reserve the Redis key before sending so duplicate requests send one email.
+    otp = generate_otp()
+    if not save_otp(email, "signup", otp):
+        otp_state = otp_status(email, "signup")
+        raise HTTPException(status_code=429, detail={"message": "Wait for the current code to expire.", **otp_state})
+
+    # Send the email and return the actual time remaining.
+    try:
+        send_otp(email, otp, "Your Skaid signup code")
+    except (OSError, RuntimeError) as error:
+        otp_state = otp_status(email, "signup")
+        raise HTTPException(status_code=503, detail={"message": "Could not send the code. Please try again after the timer ends.", **otp_state}) from error
+
+    return otp_status(email, "signup")
+
 
 # Group user endpoints and set the login lifetime to one hour.
 @user_router.post("/signup")
-def sign_up(payload: Credentials, database=Depends(get_database)):
+def sign_up(payload: SignupCredentials, database=Depends(get_database)):
     # Enforce the email domain even when the frontend is bypassed.
     email = str(payload.email).lower()
     if email.rsplit("@", 1)[1] != "skidmore.edu":
@@ -47,6 +92,18 @@ def sign_up(payload: Credentials, database=Depends(get_database)):
             status_code=400,
             detail="Password needs 8 characters, an uppercase letter, a number, and a symbol."
         )
+
+    # Require a valid, unused code before creating the account.
+    result = verify_otp(email, "signup", payload.code)
+    if result != "verified":
+        messages = {
+            "expired": "Your code expired. Request a new one.",
+            "locked": "Too many incorrect attempts. Wait to request a new code.",
+            "incorrect": "Incorrect verification code.",
+        }
+        otp_state = otp_status(email, "signup")
+        status_code = 429 if result == "locked" else 400
+        raise HTTPException(status_code=status_code, detail={"message": messages[result], **otp_state})
 
     # Generate a salted hash and normalize email consistently.
     password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")

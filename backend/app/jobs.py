@@ -22,7 +22,7 @@ def get_answer(job_id, user_id):
         raise PermissionError("This job belongs to another user.")
 
     # Read status before answer keys to handle concurrent completion (race condition)
-    # This is to handle the case when the status is started but the job finishes right after that
+    # This is to handle the case when we the full answer (not partial) is None but right after that the job status is finished => return ({"status": "finished", "answer": None})
     job_status = job.get_status(refresh=True)
 
     # Return a cached answer only after verifying ownership.
